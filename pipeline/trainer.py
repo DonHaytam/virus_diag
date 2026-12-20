@@ -1,8 +1,9 @@
-"""pipeline/trainer.py — Entraînement du modèle.
+"""pipeline/trainer.py — Point d'entrée de l'entraînement.
 
-Le Trainer a UNE responsabilité : entraîner un modèle à partir de données.
-Il ne fait AUCUN diagnostic clinique : c'est le rôle de ClinicalPredictor
-(core/clinical_predictor.py). Cette séparation est volontaire (voir Q3).
+Les fonctions ci-dessous s'appuient sur le Builder (pipeline/builder.py) pour
+assembler le pipeline, et sur les stratégies (pipeline/strategies.py) pour
+choisir le modèle. Le Trainer, le Builder et le système final vivent dans
+builder.py ; ils sont réexportés ici pour la compatibilité des imports.
 """
 
 import os
@@ -12,46 +13,13 @@ RACINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if RACINE not in sys.path:
     sys.path.insert(0, RACINE)
 
-from core.dataset import Dataset
-from core.logistic_regression import RegressionLogistique
-from core.neural_network import ReseauNeurones
-
-
-class Trainer:
-    """Orchestre l'entraînement d'un modèle IA (n'importe lequel)."""
-
-    def __init__(self, modele, lr=None, epochs=None, verbose=True):
-        self.modele = modele
-        self.lr = lr
-        self.epochs = epochs
-        self.verbose = verbose
-
-    def entrainer(self, dataset_train):
-        """Entraîne le modèle sur un Dataset d'entraînement et le renvoie."""
-        if self.verbose:
-            print(f"[Trainer] Entraînement de « {self.modele.nom} » "
-                  f"sur {len(dataset_train)} patients...")
-        self.modele.entrainer(
-            dataset_train.X,
-            dataset_train.y,
-            epochs=self.epochs,
-            lr=self.lr,
-            verbose=self.verbose,
-        )
-        if self.verbose:
-            perte = self.modele.historique_perte[-1]
-            print(f"[Trainer] Terminé. Perte finale = {perte:.4f}")
-        return self.modele
+from pipeline.builder import Trainer, VirusModelBuilder  # noqa: F401 (réexport)
+from pipeline.strategies import obtenir_strategie
 
 
 def construire_modele(nom="logistique", **options):
-    """Fabrique un modèle à partir d'un simple nom (utilisé par les app)."""
-    nom = nom.lower()
-    if nom in ("logistique", "logistic", "regression", "régression"):
-        return RegressionLogistique(**options)
-    if nom in ("neurones", "neural", "reseau", "réseau", "mlp"):
-        return ReseauNeurones(**options)
-    raise ValueError(f"Modèle inconnu : {nom}")
+    """Fabrique un modèle à partir d'un simple nom (délègue à la stratégie choisie)."""
+    return obtenir_strategie(nom).construire(**options)
 
 
 def entrainer_depuis_csv(chemin_csv, nom_modele="logistique", colonne_cible="infection",
@@ -60,11 +28,12 @@ def entrainer_depuis_csv(chemin_csv, nom_modele="logistique", colonne_cible="inf
 
     Renvoie (modele_entraine, dataset_complet, dataset_train, dataset_test).
     """
-    dataset = Dataset.depuis_csv(chemin_csv, colonne_cible).normaliser()
-    train, test = dataset.separer(ratio_test=ratio_test, seed=seed)
-    modele = construire_modele(nom_modele)
-    Trainer(modele, verbose=verbose).entrainer(train)
-    return modele, dataset, train, test
+    systeme = (VirusModelBuilder(verbose=verbose)
+               .charger_donnees(chemin_csv, colonne_cible)
+               .separer(ratio_test=ratio_test, seed=seed)
+               .choisir_modele(nom_modele)
+               .construire())
+    return systeme.modele, systeme.dataset, systeme.train, systeme.test
 
 
 if __name__ == "__main__":
